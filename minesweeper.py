@@ -46,18 +46,17 @@ def show(text):
         print(text)
 
 
-# Highlighted numbers on the board: bold black text on a bright background (a
-# rainbow highlighter), and bold white on dark grey for 8. Black or white text on
-# these backgrounds reads on both dark and light terminal themes.
+# Coloured numbers on the board: bold text in a rainbow of foreground colours, with
+# no background highlight.
 NUMBER_COLORS = {
-    1: "1;30;104",   # blue
-    2: "1;30;102",   # green
-    3: "1;30;101",   # red
-    4: "1;30;103",   # yellow
-    5: "1;30;105",   # magenta
-    6: "1;30;106",   # cyan
-    7: "1;30;107",   # white
-    8: "1;97;100",   # grey background, bright white text
+    1: "1;94",   # bright blue
+    2: "1;92",   # bright green
+    3: "1;91",   # bright red
+    4: "1;93",   # bright yellow
+    5: "1;95",   # bright magenta
+    6: "1;96",   # bright cyan
+    7: "1;97",   # bright white
+    8: "1;90",   # grey
 }
 # Turn number highlights off (plain digits) without touching other colours.
 NUMBER_STYLE = True
@@ -65,10 +64,6 @@ NUMBER_STYLE = True
 
 def number_code(n):
     """ANSI code for the number n on the board, or '' when number style is off."""
-    # TEMPORARY: number highlights are removed for quick disabling.
-    # TODO: remove this early return (and the NUMBER_COLORS lookup below it) after the
-    # board-style branch merges, since that branch replaces this colouring.
-    return ""
     return NUMBER_COLORS[n] if NUMBER_STYLE else ""
 
 

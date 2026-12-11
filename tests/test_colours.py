@@ -60,7 +60,7 @@ class ColourTests(unittest.TestCase):
             self.assertIn(n, minesweeper.NUMBER_COLORS)
             code = minesweeper.NUMBER_COLORS[n]
             self.assertTrue(code, f"number {n} has no colour code")
-            # number_code() is temporarily off (see the TEMPORARY note in minesweeper.py).
+            self.assertEqual(minesweeper.number_code(n), code)
             codes.append(code)
         self.assertEqual(len(set(codes)), 8, "each number should get its own colour")
 
