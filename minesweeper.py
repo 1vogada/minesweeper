@@ -46,26 +46,74 @@ def show(text):
         print(text)
 
 
-# Highlighted numbers on the board: bold black text on a bright background (a
-# rainbow highlighter), and bold white on dark grey for 8. Black or white text on
-# these backgrounds reads on both dark and light terminal themes.
-NUMBER_COLORS = {
-    1: "1;30;104",   # blue
-    2: "1;30;102",   # green
-    3: "1;30;101",   # red
-    4: "1;30;103",   # yellow
-    5: "1;30;105",   # magenta
-    6: "1;30;106",   # cyan
-    7: "1;30;107",   # white
-    8: "1;97;100",   # grey background, bright white text
+# Colour themes: one dict per theme, holding SGR codes (the digits between ESC[ and m).
+#   text    bold number text, dark on the pastel tiles (or black on neon)
+#   tiles   background of the number tile for 1 to 8: one character, no padding
+#   label   row numbers and column letters; the cursor's label adds reverse video
+#   accent  menu titles and hotkey letters
+#   flag    the F on a flagged cell
+#   hidden  the small solid square on a cell not yet opened
+#   empty   the faint square on an opened cell with no mines around it
+#   cursor  the cursor cell's style: reverse video in every theme
+# Every number tile is checked for contrast against its text in the tests.
+THEMES = {
+    "Classic": {
+        "text": "1;38;5;234",
+        "tiles": {1: "48;5;117", 2: "48;5;157", 3: "48;5;217", 4: "48;5;229",
+                  5: "48;5;183", 6: "48;5;159", 7: "48;5;223", 8: "48;5;250"},
+        "label": "1;36",
+        "accent": "1;36",
+        "flag": "1;33",
+        "hidden": "38;5;245",
+        "empty": "38;5;239",
+        "cursor": "7",
+    },
+    "Neon": {
+        "text": "1;38;5;16",
+        "tiles": {1: "48;5;51", 2: "48;5;46", 3: "48;5;197", 4: "48;5;226",
+                  5: "48;5;201", 6: "48;5;39", 7: "48;5;208", 8: "48;5;195"},
+        "label": "1;38;5;201",
+        "accent": "1;38;5;51",
+        "flag": "1;38;5;226",
+        "hidden": "38;5;61",
+        "empty": "38;5;236",
+        "cursor": "7;1",
+    },
+    "Ocean": {
+        "text": "1;38;5;234",
+        "tiles": {1: "48;5;117", 2: "48;5;116", 3: "48;5;110", 4: "48;5;159",
+                  5: "48;5;153", 6: "48;5;80", 7: "48;5;73", 8: "48;5;109"},
+        "label": "1;38;5;73",
+        "accent": "1;38;5;45",
+        "flag": "1;38;5;221",
+        "hidden": "38;5;67",
+        "empty": "38;5;24",
+        "cursor": "7",
+    },
+    "Forest": {
+        "text": "1;38;5;234",
+        "tiles": {1: "48;5;114", 2: "48;5;180", 3: "48;5;108", 4: "48;5;222",
+                  5: "48;5;137", 6: "48;5;150", 7: "48;5;143", 8: "48;5;216"},
+        "label": "1;38;5;108",
+        "accent": "1;38;5;114",
+        "flag": "1;38;5;214",
+        "hidden": "38;5;101",
+        "empty": "38;5;240",
+        "cursor": "7",
+    },
 }
+# Set from the saved settings by apply_settings().
+ACTIVE_THEME = THEMES["Classic"]
 # Turn number highlights off (plain digits) without touching other colours.
 NUMBER_STYLE = True
 
 
 def number_code(n):
-    """ANSI code for the number n on the board, or '' when number style is off."""
-    return NUMBER_COLORS[n] if NUMBER_STYLE else ""
+    """ANSI code for the number n on the board: bold dark text on its tile in the
+    active theme, or '' when number style is off."""
+    if not NUMBER_STYLE:
+        return ""
+    return ACTIVE_THEME["text"] + ";" + ACTIVE_THEME["tiles"][n]
 
 
 def paint(text, code):
@@ -76,13 +124,14 @@ def paint(text, code):
 
 
 ANSI_CODE = re.compile(r"\x1b\[[0-9;]*m")
-ACCENT = "1;36"   # menu titles and hotkey letters
 DIM = "2"         # footers and labels that are not selected
+UNDERLINE_CURSOR = "4"
 
 # Set from the saved settings by apply_settings().
-CURSOR_CODES = {"block": "7", "underline": "4"}
-CURSOR_CODE = CURSOR_CODES["block"]
+CURSOR_CODE = "7"       # the block cursor's style; the theme's cursor code is used when block is chosen
 FRAME_STYLE = "rounded"
+SQUARE_CELLS = True     # two characters per cell, which looks square in a terminal
+ZOOM_LARGE = False      # one more character per cell, for small screens
 
 DIFFICULTIES = {
     "e": ("Beginner", 9, 9, 10),
@@ -189,6 +238,36 @@ def getkey():
 
 
 # ----- game -------------------------------------------------------------------
+HIDDEN_CHAR = "■"   # a cell not yet opened
+EMPTY_CHAR = "▪"    # an opened cell with no mines around it
+PLAIN_CHARS = ("#", ".")
+
+
+def board_chars(encoding):
+    """(hidden, empty) glyphs for the board, or the plain # and . when the output cannot show them."""
+    try:
+        f"{HIDDEN_CHAR}{EMPTY_CHAR}".encode(encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return PLAIN_CHARS
+    return (HIDDEN_CHAR, EMPTY_CHAR)
+
+
+BOARD_CHARS = board_chars(getattr(sys.stdout, "encoding", None))
+
+
+def label_width(rows):
+    """Characters in the row-number column (the gap after it is added by the caller)."""
+    return len(str(rows - 1))
+
+
+def cell_width(cols):
+    """Characters per board cell: 2 with square cells, 1 without, one more when zoomed.
+    Never narrower than the column letters need, so AA and the like still line up."""
+    base = (2 if SQUARE_CELLS else 1) + (1 if ZOOM_LARGE else 0)
+    widest = len(col_label(cols - 1))
+    return max(base, widest + 1 if widest > 1 else 1)
+
+
 class Minesweeper:
     def __init__(self, rows, cols, mines, safe_first_click=True):
         self.rows = rows
@@ -273,17 +352,20 @@ class Minesweeper:
 
     # ----- display -------------------------------------------------------
     def render(self, reveal=False, cursor=None):
-        width = len(str(self.rows - 1))
+        width = label_width(self.rows)
+        cw = cell_width(self.cols)
+        hidden_ch, empty_ch = BOARD_CHARS
         labels = [col_label(c) for c in range(self.cols)]
-        cw = max(2, max(len(label) for label in labels) + 1)
+        label_code = ACTIVE_THEME["label"]
+        cur_label_code = "7;" + label_code   # the cursor's column and row are reversed
         cur_r, cur_c = cursor if cursor else (None, None)
         header = " " * (width + 2) + "".join(
-            " " * (cw - len(label)) + paint(label, "7;1;36" if c == cur_c else "1;36")
+            " " * (cw - len(label)) + paint(label, cur_label_code if c == cur_c else label_code)
             for c, label in enumerate(labels))
         lines = [header]
         for r in range(self.rows):
             # Row numbers match the column letters; the cursor's row is reversed.
-            row = paint(str(r).rjust(width), "7;1;36" if r == cur_r else "1;36") + "  "
+            row = paint(str(r).rjust(width), cur_label_code if r == cur_r else label_code) + "  "
             for c in range(self.cols):
                 cell = (r, c)
                 if reveal and cell in self.mines:
@@ -291,13 +373,13 @@ class Minesweeper:
                 elif cell in self.opened:
                     n = self.counts[cell]
                     if n == 0:
-                        ch, code = ".", "90"
+                        ch, code = empty_ch, ACTIVE_THEME["empty"]
                     else:
                         ch, code = str(n), number_code(n)
                 elif cell in self.flags:
-                    ch, code = "F", "1;33"
+                    ch, code = "F", ACTIVE_THEME["flag"]
                 else:
-                    ch, code = "#", "37"
+                    ch, code = hidden_ch, ACTIVE_THEME["hidden"]
                 if cell == self.exploded:
                     ch, code = "X", "1;97;41"
                 if cell == cursor:  # the cursor style (reverse video or underline)
@@ -335,7 +417,7 @@ def box(lines, title=""):
     width = max([visible_len(line) for line in lines] + [len(title) + 1])
     inner = width + 2
     if title:
-        top = tl + horiz + " " + paint(title, ACCENT) + " " + horiz * (inner - len(title) - 3) + tr
+        top = tl + horiz + " " + paint(title, ACTIVE_THEME["accent"]) + " " + horiz * (inner - len(title) - 3) + tr
     else:
         top = tl + horiz * inner + tr
     framed = [top]
@@ -372,11 +454,16 @@ def parse_custom(text):
 
 def apply_settings(settings):
     """Copy the saved settings into the module globals the drawing code reads."""
-    global NUMBER_STYLE, USE_COLOR, CURSOR_CODE, FRAME_STYLE
-    NUMBER_STYLE = settings["look"]["number_colours"]
-    USE_COLOR = COLOR_ALLOWED and settings["look"]["colour"]
-    CURSOR_CODE = CURSOR_CODES[settings["game"]["cursor_style"]]
-    FRAME_STYLE = settings["look"]["frame"]
+    global NUMBER_STYLE, USE_COLOR, CURSOR_CODE, FRAME_STYLE, ACTIVE_THEME, SQUARE_CELLS, ZOOM_LARGE
+    look = settings["look"]
+    NUMBER_STYLE = look["number_colours"]
+    USE_COLOR = COLOR_ALLOWED and look["colour"]
+    ACTIVE_THEME = THEMES[look["theme"]]
+    CURSOR_CODE = (ACTIVE_THEME["cursor"] if settings["game"]["cursor_style"] == "block"
+                   else UNDERLINE_CURSOR)
+    FRAME_STYLE = look["frame"]
+    SQUARE_CELLS = look["square_cells"]
+    ZOOM_LARGE = look["zoom"] == "large"
 
 
 def _save_or_report(save, ok_message):
@@ -697,7 +784,7 @@ class MenuItem:
     def row(self, selected):
         pointer = ">" if selected else " "
         label = paint(self.label, "7") if selected else paint(self.label, DIM)
-        return f"{pointer} {paint(self.key, ACCENT)}  {label}"
+        return f"{pointer} {paint(self.key, ACTIVE_THEME['accent'])}  {label}"
 
 
 class Menu(Screen):

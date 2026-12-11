@@ -28,7 +28,7 @@ The first cell you open is always safe, unless first-click safety is turned off 
 
 ## Settings and best times
 
-The Settings screen has three tabs: game (first-click safety, confirm before restart, cursor style, hints), look (number colours, frame, colour) and data (save best times, reset best times, reset settings).
+The Settings screen has three tabs: game (first-click safety, confirm before restart, cursor style, hints), look (theme, square cells, zoom, number colours, frame, colour) and data (save best times, reset best times, reset settings).
 
 Settings are saved to `settings.json` and best times to `save.json`. Both go next to `minesweeper.py`, or to `%LOCALAPPDATA%\minesweeper` if that folder is read-only. Set `MINESWEEPER_DATA_DIR` to choose another folder. Both files are ignored by git.
 

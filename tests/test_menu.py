@@ -41,7 +41,9 @@ class TempFolderTest(unittest.TestCase):
     def restore_globals(self):
         """Patch the drawing globals so apply_settings() changes are undone after the test."""
         patch = mock.patch.multiple(minesweeper, NUMBER_STYLE=True, USE_COLOR=False,
-                                    CURSOR_CODE="7", FRAME_STYLE="rounded", COLOR_ALLOWED=True)
+                                    CURSOR_CODE="7", FRAME_STYLE="rounded", COLOR_ALLOWED=True,
+                                    ACTIVE_THEME=minesweeper.THEMES["Classic"], SQUARE_CELLS=True,
+                                    ZOOM_LARGE=False, BOARD_CHARS=("■", "▪"))
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -52,7 +54,8 @@ class SettingsStoreTests(TempFolderTest):
         expected = {
             "game": {"first_click_safety": True, "confirm_restart": True,
                      "cursor_style": "block", "hints": True},
-            "look": {"number_colours": True, "frame": "rounded", "colour": True},
+            "look": {"theme": "Classic", "square_cells": True, "zoom": "normal",
+                     "number_colours": True, "frame": "rounded", "colour": True},
             "data": {"save_best_times": True},
         }
         self.assertEqual(store.defaults(), expected)
@@ -258,16 +261,20 @@ class RenderingTests(unittest.TestCase):
 
     def setUp(self):
         patch = mock.patch.multiple(minesweeper, NUMBER_STYLE=True, USE_COLOR=True,
-                                    CURSOR_CODE="7", FRAME_STYLE="rounded")
+                                    CURSOR_CODE="7", FRAME_STYLE="rounded",
+                                    ACTIVE_THEME=minesweeper.THEMES["Classic"], SQUARE_CELLS=True,
+                                    ZOOM_LARGE=False, BOARD_CHARS=("■", "▪"))
         patch.start()
         self.addCleanup(patch.stop)
 
     def test_cursor_block_and_underline(self):
         game = minesweeper.Minesweeper(9, 9, 10)
-        with mock.patch.object(minesweeper, "CURSOR_CODE", "7"):
-            self.assertIn("\x1b[7;37m#", game.render(cursor=(0, 0)))
-        with mock.patch.object(minesweeper, "CURSOR_CODE", "4"):
-            self.assertIn("\x1b[4;37m#", game.render(cursor=(0, 0)))
+        with mock.patch.multiple(minesweeper, ACTIVE_THEME=minesweeper.THEMES["Classic"],
+                                 BOARD_CHARS=("■", "▪")):
+            with mock.patch.object(minesweeper, "CURSOR_CODE", "7"):
+                self.assertIn("\x1b[7;38;5;245m■", game.render(cursor=(0, 0)))
+            with mock.patch.object(minesweeper, "CURSOR_CODE", "4"):
+                self.assertIn("\x1b[4;38;5;245m■", game.render(cursor=(0, 0)))
 
     def test_frame_falls_back_to_plain(self):
         self.assertEqual(minesweeper.frame_chars("rounded", "utf-8")[0], "╭")
