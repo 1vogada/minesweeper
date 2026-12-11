@@ -31,17 +31,26 @@ def clear_screen():
         print("\033[2J\033[H", end="", flush=True)
 
 
-# ANSI colour codes for the numbers on the board, like the classic game.
+# Highlighted numbers on the board: bold black text on a bright background (a
+# rainbow highlighter), and bold white on dark grey for 8. Black or white text on
+# these backgrounds reads on both dark and light terminal themes.
 NUMBER_COLORS = {
-    1: "94",    # bright blue
-    2: "32",    # green
-    3: "91",    # bright red
-    4: "35",    # magenta
-    5: "31",    # red
-    6: "36",    # cyan
-    7: "37",    # white
-    8: "90",    # grey
+    1: "1;30;104",   # blue
+    2: "1;30;102",   # green
+    3: "1;30;101",   # red
+    4: "1;30;103",   # yellow
+    5: "1;30;105",   # magenta
+    6: "1;30;106",   # cyan
+    7: "1;30;107",   # white
+    8: "1;97;100",   # grey background, bright white text
 }
+# Turn number highlights off (plain digits) without touching other colours.
+NUMBER_STYLE = True
+
+
+def number_code(n):
+    """ANSI code for the number n on the board, or '' when number style is off."""
+    return NUMBER_COLORS[n] if NUMBER_STYLE else ""
 
 
 def paint(text, code):
@@ -241,7 +250,7 @@ class Minesweeper:
                     if n == 0:
                         ch, code = ".", "90"
                     else:
-                        ch, code = str(n), NUMBER_COLORS[n]
+                        ch, code = str(n), number_code(n)
                 elif cell in self.flags:
                     ch, code = "F", "1;33"
                 else:
