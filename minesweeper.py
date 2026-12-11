@@ -65,6 +65,10 @@ NUMBER_STYLE = True
 
 def number_code(n):
     """ANSI code for the number n on the board, or '' when number style is off."""
+    # TEMPORARY: number highlights are removed for quick disabling.
+    # TODO: remove this early return (and the NUMBER_COLORS lookup below it) after the
+    # board-style branch merges, since that branch replaces this colouring.
+    return ""
     return NUMBER_COLORS[n] if NUMBER_STYLE else ""
 
 
