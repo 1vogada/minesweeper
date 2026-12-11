@@ -282,7 +282,8 @@ class Minesweeper:
             for c, label in enumerate(labels))
         lines = [header]
         for r in range(self.rows):
-            row = paint(str(r).rjust(width), "90") + "  "
+            # Row numbers match the column letters; the cursor's row is reversed.
+            row = paint(str(r).rjust(width), "7;1;36" if r == cur_r else "1;36") + "  "
             for c in range(self.cols):
                 cell = (r, c)
                 if reveal and cell in self.mines:
