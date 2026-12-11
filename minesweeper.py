@@ -126,6 +126,8 @@ def paint(text, code):
 ANSI_CODE = re.compile(r"\x1b\[[0-9;]*m")
 DIM = "2"         # footers and labels that are not selected
 UNDERLINE_CURSOR = "4"
+# The cursor on a number tile: a white tile, bold black text, underlined.
+CURSOR_TILE = "1;4;38;5;16;48;5;231"
 
 # Set from the saved settings by apply_settings().
 CURSOR_CODE = "7"       # the block cursor's style; the theme's cursor code is used when block is chosen
@@ -382,8 +384,13 @@ class Minesweeper:
                     ch, code = hidden_ch, ACTIVE_THEME["hidden"]
                 if cell == self.exploded:
                     ch, code = "X", "1;97;41"
-                if cell == cursor:  # the cursor style (reverse video or underline)
-                    code = CURSOR_CODE + (";" + code if code else "")
+                if cell == cursor:
+                    if "48;" in code:
+                        # A number tile: reverse video would swap its colours and make it
+                        # vanish, so show it as a white tile with bold black text, underlined.
+                        code = CURSOR_TILE
+                    else:  # the cursor style (reverse video or underline)
+                        code = CURSOR_CODE + (";" + code if code else "")
                 row += " " * (cw - 1) + paint(ch, code)
             lines.append(row)
         return "\n".join(lines)
