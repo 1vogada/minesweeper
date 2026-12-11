@@ -345,49 +345,6 @@ def box(lines, title=""):
     return framed
 
 
-def screen(title, body, footer):
-    """Draw a framed screen, with the footer pinned to the bottom of the terminal."""
-    lines = box(body, title)
-    lines.append("")
-    lines.append(paint(footer, DIM))
-    if IS_TTY:
-        spare = shutil.get_terminal_size((80, 24)).lines - 2 - len(lines)
-        lines[-2:-2] = [""] * max(0, spare)
-    show("\n".join(lines))
-
-
-def draw(game, cursor, mines, message="", reveal=False, help_line=HELP_LINE):
-    board = game.render(reveal=reveal, cursor=cursor).split("\n")
-    if max(visible_len(line) for line in board) + 4 <= shutil.get_terminal_size((80, 24)).columns:
-        board = box(board)
-    lines = list(board)
-    lines.append(f"Mines left: {mines - len(game.flags)}")
-    if cursor is not None:
-        lines.append(f"Cursor: row {cursor[0]}, column {col_label(cursor[1])}")
-    if message:
-        lines.append(message)
-    lines.append("")
-    if help_line:
-        lines.append(paint(help_line, DIM))
-    show("\n".join(lines))
-
-
-def ask(question, redraw):
-    """Ask a yes/no question. Returns True only for 'y'. redraw(question) shows the screen."""
-    while True:
-        redraw(question)
-        key = getkey()
-        if key == "y":
-            return True
-        if key in ("n", "enter", "esc", "q", "r"):
-            return False
-
-
-def confirm(game, cursor, mines, question, help_line=HELP_LINE):
-    """Ask a yes/no question on the board. Returns True only for 'y'."""
-    return ask(question, lambda text: draw(game, cursor, mines, text, help_line=help_line))
-
-
 def format_time(seconds):
     """Seconds as m:ss.ss, for example 0:42.10."""
     minutes, rest = divmod(round(seconds, 2), 60)
@@ -413,97 +370,6 @@ def parse_custom(text):
     return height, width, mines
 
 
-def custom_size():
-    """Ask for width, height and mines. Returns (rows, cols, mines), or None for an empty line."""
-    error = ""
-    while True:
-        body = ["Type: width height mines",
-                "Width 5 to 30, height 5 to 24, mines 1 to width x height minus 9.",
-                "Example: 16 16 40", ""]
-        if error:
-            body += [error, ""]
-        body.append("An empty line goes back.")
-        screen("Custom game", body, "type the numbers, then enter")
-        text = input("> ").strip()
-        if not text:
-            return None
-        try:
-            return parse_custom(text)
-        except ValueError as err:
-            error = str(err)
-
-
-# ----- menus ------------------------------------------------------------------
-MAIN_ITEMS = [
-    {"key": "p", "label": "Play", "help": "Pick a difficulty and start a new board.", "value": "play"},
-    {"key": "b", "label": "Best times", "help": "The fastest win for each difficulty.", "value": "best"},
-    {"key": "t", "label": "Settings", "help": "Board, look and data options.", "value": "settings"},
-    {"key": "q", "label": "Quit", "help": "Leave Minesweeper.", "value": "quit"},
-]
-
-
-def difficulty_items():
-    items = [{"key": key, "label": name, "help": f"{rows} rows, {cols} columns, {mines} mines.",
-              "value": key}
-             for key, (name, rows, cols, mines) in DIFFICULTIES.items()]
-    items.append({"key": "c", "label": "Custom", "help": "Choose the width, height and mines.",
-                  "value": "c"})
-    return items
-
-
-def menu_body(items, index):
-    lines = []
-    for i, item in enumerate(items):
-        selected = i == index
-        pointer = ">" if selected else " "
-        label = paint(item["label"], "7") if selected else paint(item["label"], DIM)
-        lines.append(f"{pointer} {paint(item['key'], ACCENT)}  {label}")
-    lines += ["", items[index]["help"]]
-    return lines
-
-
-def choose(title, items, footer):
-    """Show a menu. Returns the chosen item's value, or None when esc is pressed."""
-    index = 0
-    while True:
-        screen(title, menu_body(items, index), footer)
-        key = getkey()
-        if key == "esc":
-            return None
-        if key == "up":
-            index = (index - 1) % len(items)
-        elif key == "down":
-            index = (index + 1) % len(items)
-        elif key == "enter":
-            return items[index]["value"]
-        else:
-            for item in items:
-                if item["key"] == key:
-                    return item["value"]
-
-
-def info_screen(title, body, footer):
-    """Show text until a key goes back."""
-    while True:
-        screen(title, body, footer)
-        if getkey() in ("esc", "enter", "q"):
-            return
-
-
-def best_screen(settings, folder):
-    if not settings["data"]["save_best_times"]:
-        body = ["Best times are not being saved.",
-                "Turn on save best times in Settings, data tab."]
-    else:
-        best = store.load_best_times(folder)
-        body = []
-        for key, (name, _rows, _cols, _mines) in DIFFICULTIES.items():
-            value = format_time(best[key]) if key in best else "--"
-            body.append(f"{name:<14}{value:>8}")
-        body += ["", "Custom games are not recorded."]
-    info_screen("Best times", body, "esc back")
-
-
 def apply_settings(settings):
     """Copy the saved settings into the module globals the drawing code reads."""
     global NUMBER_STYLE, USE_COLOR, CURSOR_CODE, FRAME_STYLE
@@ -513,99 +379,12 @@ def apply_settings(settings):
     FRAME_STYLE = settings["look"]["frame"]
 
 
-def _value_text(spec, section, settings):
-    if spec["kind"] == "action":
-        return paint("enter runs it", DIM)
-    value = settings[section][spec["key"]]
-    if spec["kind"] == "flag":
-        return "on" if value else "off"
-    return value
-
-
-def settings_body(tab, row, settings, message=""):
-    tabs = []
-    for i, name in enumerate(store.TABS):
-        if i == tab:
-            tabs.append(paint(f"[{i + 1} {name}]", "7"))
-        else:
-            tabs.append(f" {i + 1} {name} ")
-    section = store.TABS[tab]
-    specs = store.SPECS[section]
-    body = ["  ".join(tabs), ""]
-    for i, spec in enumerate(specs):
-        selected = i == row
-        pointer = ">" if selected else " "
-        label = f"{spec['label']:<24}"
-        label = paint(label, "7") if selected else paint(label, DIM)
-        body.append(f"{pointer} {label} {_value_text(spec, section, settings)}")
-    body += ["", specs[row]["help"]]
-    if message:
-        body += ["", message]
-    return body
-
-
 def _save_or_report(save, ok_message):
     try:
         save()
     except OSError as err:
         return f"Could not save: {err}"
     return ok_message
-
-
-def change_row(spec, section, key, settings, folder, redraw):
-    """Act on a left, right or enter key for one settings row. Returns a status message."""
-    if spec["kind"] == "action":
-        if key != "enter":
-            return ""
-        if spec["key"] == "reset_best_times":
-            if not ask("Reset all best times (y/n)", redraw):
-                return ""
-            return _save_or_report(lambda: store.save_best_times({}, folder), "Best times cleared.")
-        if not ask("Restore all settings to their defaults (y/n)", redraw):
-            return ""
-        settings.clear()
-        settings.update(store.defaults())
-        apply_settings(settings)
-        return _save_or_report(lambda: store.save_settings(settings, folder),
-                               "Settings restored to their defaults.")
-    current = settings[section][spec["key"]]
-    if spec["kind"] == "flag":
-        new = not current
-    else:
-        choices = spec["choices"]
-        step = -1 if key == "left" else 1
-        new = choices[(choices.index(current) + step) % len(choices)]
-    settings[section][spec["key"]] = new
-    apply_settings(settings)
-    return _save_or_report(lambda: store.save_settings(settings, folder), "")
-
-
-def settings_screen(settings, folder):
-    """Browse the settings in tabs. Every change is saved at once."""
-    tab, row, message = 0, 0, ""
-
-    def redraw(text=""):
-        screen("Settings", settings_body(tab, row, settings, text), SETTINGS_FOOTER)
-
-    while True:
-        redraw(message)
-        message = ""
-        key = getkey()
-        if key == "esc":
-            return
-        specs = store.SPECS[store.TABS[tab]]
-        if key == "up":
-            row = (row - 1) % len(specs)
-        elif key == "down":
-            row = (row + 1) % len(specs)
-        elif key in ("tab", "]"):
-            tab, row = (tab + 1) % len(store.TABS), 0
-        elif key == "[":
-            tab, row = (tab - 1) % len(store.TABS), 0
-        elif key in ("1", "2", "3") and int(key) <= len(store.TABS):
-            tab, row = int(key) - 1, 0
-        elif key in ("left", "right", "enter"):
-            message = change_row(specs[row], store.TABS[tab], key, settings, folder, redraw)
 
 
 def win_message(key, seconds, settings, folder):
@@ -623,6 +402,408 @@ def win_message(key, seconds, settings, folder):
     return f"You win in {took}. Best for {name} is {format_time(best)}."
 
 
+# ----- screens ----------------------------------------------------------------
+# Every full screen is a Screen. The base class does the layout and the drawing.
+# A subclass supplies a title, a footer and body(), and overrides handle_key() when it
+# takes keys. run() is the shared key loop, so each screen only says what it shows and
+# what each key does.
+
+CONTINUE = object()                         # handle_key() returns this to stay on the screen
+NO_KEYS = ("n", "enter", "esc", "q", "r")   # keys that answer no to a yes/no question
+
+
+class Screen:
+    """Base for every full screen.
+
+    draw() is the single entry point: body() gives the lines, frame() boxes them when the
+    screen has a title, render() pins the footer to the bottom of the terminal, and show()
+    writes the result in place. run() draws, reads one key, and passes it to handle_key();
+    it returns whatever handle_key() returns when that is not CONTINUE."""
+
+    title = None    # frame title; None draws the body without a frame
+    footer = ""     # pinned footer text; "" for no footer
+
+    def __init__(self):
+        self.message = ""   # status line for the next draw; run() clears it after each draw
+
+    # hooks for subclasses
+    def body(self, message):
+        """The lines inside the frame. message is the status line for this draw."""
+        return []
+
+    def handle_key(self, key):
+        """React to one key. Return CONTINUE to stay on this screen, or the result to leave."""
+        return CONTINUE
+
+    def read(self):
+        """The next input for run(). Screens that type text override this."""
+        return getkey()
+
+    # template steps
+    def frame(self, body):
+        return list(body) if self.title is None else box(body, self.title)
+
+    def render(self, message=""):
+        lines = self.frame(self.body(message))
+        if not self.footer:
+            return lines
+        lines.append("")
+        lines.append(paint(self.footer, DIM))
+        if IS_TTY:
+            spare = shutil.get_terminal_size((80, 24)).lines - 2 - len(lines)
+            lines[-2:-2] = [""] * max(0, spare)
+        return lines
+
+    def draw(self, message=""):
+        show("\n".join(self.render(message)))
+
+    def run(self):
+        while True:
+            self.draw(self.message)
+            self.message = ""
+            result = self.handle_key(self.read())
+            if result is not CONTINUE:
+                return result
+
+
+class Confirm(Screen):
+    """A yes/no question shown over another screen. run() returns True only for 'y'."""
+
+    def __init__(self, parent, question):
+        super().__init__()
+        self.parent = parent
+        self.question = question
+
+    def draw(self, message=""):
+        self.parent.draw(self.question)
+
+    def handle_key(self, key):
+        if key == "y":
+            return True
+        if key in NO_KEYS:
+            return False
+        return CONTINUE
+
+
+class BoardScreen(Screen):
+    """The board with its status lines and key help. Not framed, no pinned footer."""
+
+    def __init__(self, game, mines, cursor, help_line=HELP_LINE, reveal=False):
+        super().__init__()
+        self.game = game
+        self.mines = mines
+        self.cursor = cursor
+        self.help_line = help_line
+        self.reveal = reveal
+
+    def body(self, message):
+        board = self.game.render(reveal=self.reveal, cursor=self.cursor).split("\n")
+        if max(visible_len(line) for line in board) + 4 <= shutil.get_terminal_size((80, 24)).columns:
+            board = box(board)
+        lines = list(board)
+        lines.append(f"Mines left: {self.mines - len(self.game.flags)}")
+        if self.cursor is not None:
+            lines.append(f"Cursor: row {self.cursor[0]}, column {col_label(self.cursor[1])}")
+        if message:
+            lines.append(message)
+        lines.append("")
+        if self.help_line:
+            lines.append(paint(self.help_line, DIM))
+        return lines
+
+
+class ResultScreen(BoardScreen):
+    """The board after a game ends, with every mine shown. Enter goes back to the menu."""
+
+    def __init__(self, game, mines, message):
+        super().__init__(game, mines, None, "Enter back to the menu", reveal=True)
+        self.message = message
+
+    def handle_key(self, key):
+        if key in ("enter", "space", "esc"):
+            return None
+        return CONTINUE
+
+
+class CustomSizeScreen(Screen):
+    """Ask for width, height and mines. run() returns (rows, cols, mines), or None for an empty line."""
+
+    title = "Custom game"
+    footer = "type the numbers, then enter"
+
+    def body(self, message):
+        lines = ["Type: width height mines",
+                 "Width 5 to 30, height 5 to 24, mines 1 to width x height minus 9.",
+                 "Example: 16 16 40", ""]
+        if message:
+            lines += [message, ""]
+        lines.append("An empty line goes back.")
+        return lines
+
+    def read(self):
+        return input("> ").strip()
+
+    def handle_key(self, text):
+        if not text:
+            return None
+        try:
+            return parse_custom(text)
+        except ValueError as err:
+            self.message = str(err)
+            return CONTINUE
+
+
+class InfoScreen(Screen):
+    """Text that stays up until esc, enter or q."""
+
+    def handle_key(self, key):
+        if key in ("esc", "enter", "q"):
+            return None
+        return CONTINUE
+
+
+class BestTimesScreen(InfoScreen):
+    title = "Best times"
+    footer = "esc back"
+
+    def __init__(self, settings, folder):
+        super().__init__()
+        if not settings["data"]["save_best_times"]:
+            self.rows = ["Best times are not being saved.",
+                         "Turn on save best times in Settings, data tab."]
+        else:
+            best = store.load_best_times(folder)
+            self.rows = []
+            for key, (name, _rows, _cols, _mines) in DIFFICULTIES.items():
+                value = format_time(best[key]) if key in best else "--"
+                self.rows.append(f"{name:<14}{value:>8}")
+            self.rows += ["", "Custom games are not recorded."]
+
+    def body(self, message):
+        return list(self.rows)
+
+
+class SettingsScreen(Screen):
+    """The settings in three tabs. Every change is saved at once."""
+
+    title = "Settings"
+    footer = SETTINGS_FOOTER
+
+    def __init__(self, settings, folder):
+        super().__init__()
+        self.settings = settings
+        self.folder = folder
+        self.tab = 0
+        self.row = 0
+
+    @property
+    def section(self):
+        return store.TABS[self.tab]
+
+    def specs(self):
+        return store.SPECS[self.section]
+
+    def body(self, message):
+        tabs = []
+        for i, name in enumerate(store.TABS):
+            if i == self.tab:
+                tabs.append(paint(f"[{i + 1} {name}]", "7"))
+            else:
+                tabs.append(f" {i + 1} {name} ")
+        specs = self.specs()
+        lines = ["  ".join(tabs), ""]
+        for i, spec in enumerate(specs):
+            selected = i == self.row
+            pointer = ">" if selected else " "
+            label = f"{spec['label']:<24}"
+            label = paint(label, "7") if selected else paint(label, DIM)
+            lines.append(f"{pointer} {label} {self._value_text(spec)}")
+        lines += ["", specs[self.row]["help"]]
+        if message:
+            lines += ["", message]
+        return lines
+
+    def _value_text(self, spec):
+        if spec["kind"] == "action":
+            return paint("enter runs it", DIM)
+        value = self.settings[self.section][spec["key"]]
+        if spec["kind"] == "flag":
+            return "on" if value else "off"
+        return value
+
+    def handle_key(self, key):
+        specs = self.specs()
+        if key == "esc":
+            return None
+        if key == "up":
+            self.row = (self.row - 1) % len(specs)
+        elif key == "down":
+            self.row = (self.row + 1) % len(specs)
+        elif key in ("tab", "]"):
+            self.tab, self.row = (self.tab + 1) % len(store.TABS), 0
+        elif key == "[":
+            self.tab, self.row = (self.tab - 1) % len(store.TABS), 0
+        elif key in ("1", "2", "3") and int(key) <= len(store.TABS):
+            self.tab, self.row = int(key) - 1, 0
+        elif key in ("left", "right", "enter"):
+            self.message = self.change(specs[self.row], key)
+        return CONTINUE
+
+    def change(self, spec, key):
+        """Act on a left, right or enter key for one row. Returns a status message."""
+        section = self.section
+        if spec["kind"] == "action":
+            if key != "enter":
+                return ""
+            if spec["key"] == "reset_best_times":
+                if not Confirm(self, "Reset all best times (y/n)").run():
+                    return ""
+                return _save_or_report(lambda: store.save_best_times({}, self.folder),
+                                       "Best times cleared.")
+            if not Confirm(self, "Restore all settings to their defaults (y/n)").run():
+                return ""
+            self.settings.clear()
+            self.settings.update(store.defaults())
+            apply_settings(self.settings)
+            return _save_or_report(lambda: store.save_settings(self.settings, self.folder),
+                                   "Settings restored to their defaults.")
+        current = self.settings[section][spec["key"]]
+        if spec["kind"] == "flag":
+            new = not current
+        else:
+            choices = spec["choices"]
+            step = -1 if key == "left" else 1
+            new = choices[(choices.index(current) + step) % len(choices)]
+        self.settings[section][spec["key"]] = new
+        apply_settings(self.settings)
+        return _save_or_report(lambda: store.save_settings(self.settings, self.folder), "")
+
+
+def settings_screen(settings, folder):
+    """Browse the settings in tabs. Every change is saved at once."""
+    SettingsScreen(settings, folder).run()
+
+
+# ----- menus ------------------------------------------------------------------
+class MenuItem:
+    """One row of a menu: a hotkey, a label, a help line, and the value it returns."""
+
+    def __init__(self, key, label, help_text, value):
+        self.key = key
+        self.label = label
+        self.help_text = help_text
+        self.value = value
+
+    def row(self, selected):
+        pointer = ">" if selected else " "
+        label = paint(self.label, "7") if selected else paint(self.label, DIM)
+        return f"{pointer} {paint(self.key, ACCENT)}  {label}"
+
+
+class Menu(Screen):
+    """A list of MenuItems. Up and down move, enter picks, a hotkey picks at once.
+    run() returns the chosen item's value, or None when esc is pressed."""
+
+    def __init__(self, title, items, footer=MENU_FOOTER):
+        super().__init__()
+        self.title = title
+        self.footer = footer
+        self.items = items
+        self.index = 0
+
+    def body(self, message):
+        lines = [item.row(i == self.index) for i, item in enumerate(self.items)]
+        return lines + ["", self.items[self.index].help_text]
+
+    def run(self):
+        self.index = 0      # every visit starts at the top of the list
+        return super().run()
+
+    def handle_key(self, key):
+        if key == "esc":
+            return None
+        if key == "up":
+            self.index = (self.index - 1) % len(self.items)
+        elif key == "down":
+            self.index = (self.index + 1) % len(self.items)
+        elif key == "enter":
+            return self.items[self.index].value
+        else:
+            for item in self.items:
+                if item.key == key:
+                    return item.value
+        return CONTINUE
+
+
+def choose(title, items, footer):
+    """Show a menu. Returns the chosen item's value, or None when esc is pressed."""
+    return Menu(title, items, footer).run()
+
+
+MAIN_ITEMS = [
+    MenuItem("p", "Play", "Pick a difficulty and start a new board.", "play"),
+    MenuItem("b", "Best times", "The fastest win for each difficulty.", "best"),
+    MenuItem("t", "Settings", "Board, look and data options.", "settings"),
+    MenuItem("q", "Quit", "Leave Minesweeper.", "quit"),
+]
+
+
+def difficulty_items():
+    items = [MenuItem(key, name, f"{rows} rows, {cols} columns, {mines} mines.", key)
+             for key, (name, rows, cols, mines) in DIFFICULTIES.items()]
+    items.append(MenuItem("c", "Custom", "Choose the width, height and mines.", "c"))
+    return items
+
+
+class PlayMenu(Menu):
+    """Pick a difficulty or Custom and play. Esc goes back to the main menu."""
+
+    def __init__(self, settings, folder):
+        super().__init__("Play", difficulty_items(), MENU_FOOTER)
+        self.settings = settings
+        self.folder = folder
+
+    def run(self):
+        while True:
+            choice = super().run()
+            if choice is None:
+                return
+            if choice == "c":
+                size = custom_size()
+                if size is not None:
+                    run_game(*size, None, self.settings, self.folder)
+            else:
+                _name, rows, cols, mines = DIFFICULTIES[choice]
+                run_game(rows, cols, mines, choice, self.settings, self.folder)
+
+
+class MainMenu(Menu):
+    """The main menu. It opens the other screens and returns when Quit is chosen."""
+
+    def __init__(self, settings, folder):
+        super().__init__("MINESWEEPER", MAIN_ITEMS, MAIN_FOOTER)
+        self.settings = settings
+        self.folder = folder
+
+    def run(self):
+        while True:
+            choice = super().run()
+            if choice == "quit":
+                return
+            if choice == "play":
+                PlayMenu(self.settings, self.folder).run()
+            elif choice == "best":
+                BestTimesScreen(self.settings, self.folder).run()
+            elif choice == "settings":
+                SettingsScreen(self.settings, self.folder).run()
+
+
+def custom_size():
+    """Ask for width, height and mines. Returns (rows, cols, mines), or None for an empty line."""
+    return CustomSizeScreen().run()
+
+
+# ----- game -------------------------------------------------------------------
 def play(rows, cols, mines, settings):
     """Play one game. Returns (outcome, seconds, game). outcome is 'won', 'lost' or 'quit'.
     seconds runs from the first open to the win, and is None unless the game was won."""
@@ -633,7 +814,8 @@ def play(rows, cols, mines, settings):
     message = ""
     started = None
     while True:
-        draw(game, tuple(cur), mines, message, help_line=help_line)
+        board = BoardScreen(game, mines, tuple(cur), help_line)
+        board.draw(message)
         message = ""
         key = getkey()
         if key in MOVES:
@@ -657,11 +839,10 @@ def play(rows, cols, mines, settings):
                 if game.won():
                     return "won", time.monotonic() - started, game
         elif key == "q":
-            if confirm(game, tuple(cur), mines, "Quit this game? (y/n)", help_line):
+            if Confirm(board, "Quit this game? (y/n)").run():
                 return "quit", None, game
         elif key == "r":
-            if not options["confirm_restart"] or confirm(
-                    game, tuple(cur), mines, "Restart with a new board? (y/n)", help_line):
+            if not options["confirm_restart"] or Confirm(board, "Restart with a new board? (y/n)").run():
                 game = Minesweeper(rows, cols, mines, safe_first_click=options["first_click_safety"])
                 cur = [0, 0]
                 started = None
@@ -678,44 +859,14 @@ def run_game(rows, cols, mines, key, settings, folder):
         message = "BOOM! You hit a mine. Game over."
     else:
         message = win_message(key, seconds, settings, folder)
-    while True:
-        draw(game, None, mines, message, reveal=True, help_line="Enter back to the menu")
-        if getkey() in ("enter", "space", "esc"):
-            return
-
-
-def play_menu(settings, folder):
-    while True:
-        choice = choose("Play", difficulty_items(), MENU_FOOTER)
-        if choice is None:
-            return
-        if choice == "c":
-            size = custom_size()
-            if size is not None:
-                run_game(*size, None, settings, folder)
-        else:
-            _name, rows, cols, mines = DIFFICULTIES[choice]
-            run_game(rows, cols, mines, choice, settings, folder)
-
-
-def main_menu(settings, folder):
-    while True:
-        choice = choose("MINESWEEPER", MAIN_ITEMS, MAIN_FOOTER)
-        if choice == "quit":
-            return
-        if choice == "play":
-            play_menu(settings, folder)
-        elif choice == "best":
-            best_screen(settings, folder)
-        elif choice == "settings":
-            settings_screen(settings, folder)
+    ResultScreen(game, mines, message).run()
 
 
 def main():
     folder = store.data_dir()
     settings = store.load_settings(folder)
     apply_settings(settings)
-    main_menu(settings, folder)
+    MainMenu(settings, folder).run()
     print("Thanks for playing.")
 
 
