@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
 """Console Minesweeper. Standard library only.
 
-Pick a difficulty, then play with single keys:
+Menus: up/down move, enter selects, a letter runs that item at once, esc goes back.
+
+In a game:
     arrow keys (or W A S D)   move the cursor
     space                     open the cell under the cursor
     f                         flag / unflag the cell
     r                         restart with a new board (asks first)
-    q                         quit (asks first)
+    q                         quit the game (asks first)
 
 Rows are numbered from 0 at the left; columns are lettered A, B, C ... along
-the top (AA, AB, ... after Z).
+the top (AA, AB, ... after Z). Settings and best times are kept next to the
+game in settings.json and save.json (see minesweeper_settings.py).
 """
 
 import os
 import random
+import re
+import shutil
 import sys
+import time
+
+import minesweeper_settings as store
 
 # Colour is on only when writing to a real terminal; set NO_COLOR to turn it off.
 IS_TTY = sys.stdout.isatty()
-USE_COLOR = IS_TTY and "NO_COLOR" not in os.environ
+COLOR_ALLOWED = IS_TTY and "NO_COLOR" not in os.environ
+USE_COLOR = COLOR_ALLOWED
 if IS_TTY and os.name == "nt":
     # Running a shell with a constant empty command is a known trick that switches on
     # ANSI escape handling in the Windows console. No user input reaches it.
@@ -60,17 +69,32 @@ def paint(text, code):
     return f"\033[{code}m{text}\033[0m"
 
 
+ANSI_CODE = re.compile(r"\x1b\[[0-9;]*m")
+ACCENT = "1;36"   # menu titles and hotkey letters
+DIM = "2"         # footers and labels that are not selected
+
+# Set from the saved settings by apply_settings().
+CURSOR_CODES = {"block": "7", "underline": "4"}
+CURSOR_CODE = CURSOR_CODES["block"]
+FRAME_STYLE = "rounded"
+
 DIFFICULTIES = {
-    "e": ("Easy", 9, 9, 10),
-    "m": ("Medium", 16, 16, 40),
-    "h": ("Hard", 16, 30, 99),
+    "e": ("Beginner", 9, 9, 10),
+    "m": ("Intermediate", 16, 16, 40),
+    "h": ("Expert", 16, 30, 99),
 }
 
 HELP_LINE = "Arrows/WASD move   Space open   F flag   R restart   Q quit"
+MAIN_FOOTER = "up/down move   enter select   q quit"
+MENU_FOOTER = "up/down move   enter select   esc back"
+SETTINGS_FOOTER = "up/down move   left/right change   enter select   tab switch tab   esc back"
 MOVES = {"up": (-1, 0), "down": (1, 0), "left": (0, -1), "right": (0, 1)}
 WASD = {"w": "up", "s": "down", "a": "left", "d": "right"}
 WINDOWS_ARROWS = {"H": "up", "P": "down", "K": "left", "M": "right"}
 ANSI_ARROWS = {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}
+# Words accepted in piped (line) mode, besides single letters.
+LINE_WORDS = {"up": "up", "down": "down", "left": "left", "right": "right",
+              "enter": "enter", "space": "space", "esc": "esc", "escape": "esc", "tab": "tab"}
 
 
 def col_label(index):
@@ -109,6 +133,8 @@ def _key_unix():
     if not ch:
         raise EOFError
     if ch == "\x1b":
+        if not seq:  # a lone Escape key
+            return "esc"
         return ANSI_ARROWS.get(seq, "")
     return _normalise_key(ch)
 
@@ -124,8 +150,8 @@ def _key_from_line():
         return "space"
     if token == "":
         return "enter"
-    if token in MOVES:
-        return token
+    if token in LINE_WORDS:
+        return LINE_WORDS[token]
     if token in WASD:
         return WASD[token]
     return token[0]
@@ -138,13 +164,17 @@ def _normalise_key(ch):
         return "enter"
     if ch == " ":
         return "space"
+    if ch == "\x1b":
+        return "esc"
+    if ch == "\t":
+        return "tab"
     ch = ch.lower()
     return WASD.get(ch, ch)
 
 
 def getkey():
-    """Wait for one key. Returns 'up', 'down', 'left', 'right', 'space',
-    'enter', or a lowercase letter. Returns '' for keys we don't use."""
+    """Wait for one key. Returns 'up', 'down', 'left', 'right', 'space', 'enter',
+    'esc', 'tab', or a lowercase letter. Returns '' for keys we don't use."""
     if not IS_TTY:
         return _key_from_line()
     if os.name == "nt":
@@ -154,10 +184,11 @@ def getkey():
 
 # ----- game -------------------------------------------------------------------
 class Minesweeper:
-    def __init__(self, rows, cols, mines):
+    def __init__(self, rows, cols, mines, safe_first_click=True):
         self.rows = rows
         self.cols = cols
         self.mine_count = mines
+        self.safe_first_click = safe_first_click
         self.mines = set()      # cells holding a mine (placed on first open)
         self.counts = {}        # (r, c) -> number of adjacent mines
         self.opened = set()
@@ -175,16 +206,21 @@ class Minesweeper:
                 if (dr or dc) and self.in_bounds(r + dr, c + dc):
                     yield (r + dr, c + dc)
 
+    def _safe_zone(self, r, c):
+        """Cells kept free of mines on the first open: none when first-click safety is off."""
+        if not self.safe_first_click:
+            return set()
+        zone = {(r, c)} | set(self.neighbours(r, c))
+        if self.rows * self.cols - len(zone) < self.mine_count:  # tiny board: keep only the clicked cell
+            zone = {(r, c)}
+        return zone
+
     def place_mines(self, safe_r, safe_c):
         """Place mines at random, keeping the first clicked cell and its
-        neighbours free so the first move can never lose."""
-        safe = {(safe_r, safe_c)} | set(self.neighbours(safe_r, safe_c))
+        neighbours free so the first move can never lose (if that setting is on)."""
+        safe = self._safe_zone(safe_r, safe_c)
         cells = [(r, c) for r in range(self.rows) for c in range(self.cols)
                  if (r, c) not in safe]
-        if len(cells) < self.mine_count:  # tiny board: keep only the clicked cell
-            safe = {(safe_r, safe_c)}
-            cells = [(r, c) for r in range(self.rows) for c in range(self.cols)
-                     if (r, c) not in safe]
         self.mines = set(random.sample(cells, self.mine_count))
         for r in range(self.rows):
             for c in range(self.cols):
@@ -257,54 +293,341 @@ class Minesweeper:
                     ch, code = "#", "37"
                 if cell == self.exploded:
                     ch, code = "X", "1;97;41"
-                if cell == cursor:  # reverse video marks the cursor
-                    code = "7" + (";" + code if code else "")
+                if cell == cursor:  # the cursor style (reverse video or underline)
+                    code = CURSOR_CODE + (";" + code if code else "")
                 row += " " * (cw - 1) + paint(ch, code)
             lines.append(row)
         return "\n".join(lines)
 
 
-def draw(game, cursor, mines, message="", reveal=False):
+# ----- frames and screens -----------------------------------------------------
+FRAME_CHARS = {
+    "rounded": ("╭", "╮", "╰", "╯", "─", "│"),
+    "square": ("┌", "┐", "└", "┘", "─", "│"),
+    "plain": ("+", "+", "+", "+", "-", "|"),
+}
+
+
+def frame_chars(style, encoding):
+    """Border characters for style, or the plain ones when the output cannot show them."""
+    chars = FRAME_CHARS.get(style, FRAME_CHARS["plain"])
+    try:
+        "".join(chars).encode(encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return FRAME_CHARS["plain"]
+    return chars
+
+
+def visible_len(text):
+    return len(ANSI_CODE.sub("", text))
+
+
+def box(lines, title=""):
+    """Wrap lines in a frame. The title, if any, sits in the top border."""
+    tl, tr, bl, br, horiz, vert = frame_chars(FRAME_STYLE, getattr(sys.stdout, "encoding", None))
+    width = max([visible_len(line) for line in lines] + [len(title) + 1])
+    inner = width + 2
+    if title:
+        top = tl + horiz + " " + paint(title, ACCENT) + " " + horiz * (inner - len(title) - 3) + tr
+    else:
+        top = tl + horiz * inner + tr
+    framed = [top]
+    for line in lines:
+        framed.append(vert + " " + line + " " * (width - visible_len(line)) + " " + vert)
+    framed.append(bl + horiz * inner + br)
+    return framed
+
+
+def screen(title, body, footer):
+    """Draw a framed screen, with the footer pinned to the bottom of the terminal."""
+    lines = box(body, title)
+    lines.append("")
+    lines.append(paint(footer, DIM))
+    if IS_TTY:
+        spare = shutil.get_terminal_size((80, 24)).lines - 2 - len(lines)
+        lines[-2:-2] = [""] * max(0, spare)
     clear_screen()
-    print(game.render(reveal=reveal, cursor=cursor))
+    print("\n".join(lines))
+
+
+def draw(game, cursor, mines, message="", reveal=False, help_line=HELP_LINE):
+    clear_screen()
+    board = game.render(reveal=reveal, cursor=cursor).split("\n")
+    if max(visible_len(line) for line in board) + 4 <= shutil.get_terminal_size((80, 24)).columns:
+        board = box(board)
+    print("\n".join(board))
     print(f"Mines left: {mines - len(game.flags)}")
     if cursor is not None:
         print(f"Cursor: row {cursor[0]}, column {col_label(cursor[1])}")
     if message:
         print(message)
     print()
-    print(HELP_LINE)
+    if help_line:
+        print(paint(help_line, DIM))
 
 
-def confirm(game, cursor, mines, question):
-    """Ask a yes/no question on the board. Returns True only for 'y'."""
+def ask(question, redraw):
+    """Ask a yes/no question. Returns True only for 'y'. redraw(question) shows the screen."""
     while True:
-        draw(game, cursor, mines, question)
+        redraw(question)
         key = getkey()
         if key == "y":
             return True
-        if key in ("n", "enter", "q", "r"):
+        if key in ("n", "enter", "esc", "q", "r"):
             return False
 
 
-def ask_difficulty():
-    print("Choose difficulty:")
-    for key, (name, rows, cols, mines) in DIFFICULTIES.items():
-        print(f"  [{key}] {name:<7} {rows}x{cols}, {mines} mines")
+def confirm(game, cursor, mines, question, help_line=HELP_LINE):
+    """Ask a yes/no question on the board. Returns True only for 'y'."""
+    return ask(question, lambda text: draw(game, cursor, mines, text, help_line=help_line))
+
+
+def format_time(seconds):
+    """Seconds as m:ss.ss, for example 0:42.10."""
+    minutes, rest = divmod(round(seconds, 2), 60)
+    return f"{int(minutes)}:{rest:05.2f}"
+
+
+def parse_custom(text):
+    """Turn 'width height mines' into (rows, cols, mines). Raises ValueError with a message."""
+    parts = text.split()
+    if len(parts) != 3:
+        raise ValueError("Type three whole numbers: width height mines.")
+    try:
+        width, height, mines = (int(part) for part in parts)
+    except ValueError:
+        raise ValueError("Type three whole numbers: width height mines.") from None
+    if not 5 <= width <= 30:
+        raise ValueError("Width must be from 5 to 30.")
+    if not 5 <= height <= 24:
+        raise ValueError("Height must be from 5 to 24.")
+    most = width * height - 9
+    if not 1 <= mines <= most:
+        raise ValueError(f"Mines must be from 1 to {most} on a {width} by {height} board.")
+    return height, width, mines
+
+
+def custom_size():
+    """Ask for width, height and mines. Returns (rows, cols, mines), or None for an empty line."""
+    error = ""
     while True:
-        choice = input("> ").strip().lower()
-        if choice in DIFFICULTIES:
-            return DIFFICULTIES[choice][1:]
-        print("Please type e, m or h.")
+        body = ["Type: width height mines",
+                "Width 5 to 30, height 5 to 24, mines 1 to width x height minus 9.",
+                "Example: 16 16 40", ""]
+        if error:
+            body += [error, ""]
+        body.append("An empty line goes back.")
+        screen("Custom game", body, "type the numbers, then enter")
+        text = input("> ").strip()
+        if not text:
+            return None
+        try:
+            return parse_custom(text)
+        except ValueError as err:
+            error = str(err)
 
 
-def play(rows, cols, mines):
-    """Play one game. Returns 'quit' if the player quit, otherwise 'done'."""
-    game = Minesweeper(rows, cols, mines)
+# ----- menus ------------------------------------------------------------------
+MAIN_ITEMS = [
+    {"key": "p", "label": "Play", "help": "Pick a difficulty and start a new board.", "value": "play"},
+    {"key": "b", "label": "Best times", "help": "The fastest win for each difficulty.", "value": "best"},
+    {"key": "t", "label": "Settings", "help": "Board, look and data options.", "value": "settings"},
+    {"key": "q", "label": "Quit", "help": "Leave Minesweeper.", "value": "quit"},
+]
+
+
+def difficulty_items():
+    items = [{"key": key, "label": name, "help": f"{rows} rows, {cols} columns, {mines} mines.",
+              "value": key}
+             for key, (name, rows, cols, mines) in DIFFICULTIES.items()]
+    items.append({"key": "c", "label": "Custom", "help": "Choose the width, height and mines.",
+                  "value": "c"})
+    return items
+
+
+def menu_body(items, index):
+    lines = []
+    for i, item in enumerate(items):
+        selected = i == index
+        pointer = ">" if selected else " "
+        label = paint(item["label"], "7") if selected else paint(item["label"], DIM)
+        lines.append(f"{pointer} {paint(item['key'], ACCENT)}  {label}")
+    lines += ["", items[index]["help"]]
+    return lines
+
+
+def choose(title, items, footer):
+    """Show a menu. Returns the chosen item's value, or None when esc is pressed."""
+    index = 0
+    while True:
+        screen(title, menu_body(items, index), footer)
+        key = getkey()
+        if key == "esc":
+            return None
+        if key == "up":
+            index = (index - 1) % len(items)
+        elif key == "down":
+            index = (index + 1) % len(items)
+        elif key == "enter":
+            return items[index]["value"]
+        else:
+            for item in items:
+                if item["key"] == key:
+                    return item["value"]
+
+
+def info_screen(title, body, footer):
+    """Show text until a key goes back."""
+    while True:
+        screen(title, body, footer)
+        if getkey() in ("esc", "enter", "q"):
+            return
+
+
+def best_screen(settings, folder):
+    if not settings["data"]["save_best_times"]:
+        body = ["Best times are not being saved.",
+                "Turn on save best times in Settings, data tab."]
+    else:
+        best = store.load_best_times(folder)
+        body = []
+        for key, (name, _rows, _cols, _mines) in DIFFICULTIES.items():
+            value = format_time(best[key]) if key in best else "--"
+            body.append(f"{name:<14}{value:>8}")
+        body += ["", "Custom games are not recorded."]
+    info_screen("Best times", body, "esc back")
+
+
+def apply_settings(settings):
+    """Copy the saved settings into the module globals the drawing code reads."""
+    global NUMBER_STYLE, USE_COLOR, CURSOR_CODE, FRAME_STYLE
+    NUMBER_STYLE = settings["look"]["number_colours"]
+    USE_COLOR = COLOR_ALLOWED and settings["look"]["colour"]
+    CURSOR_CODE = CURSOR_CODES[settings["game"]["cursor_style"]]
+    FRAME_STYLE = settings["look"]["frame"]
+
+
+def _value_text(spec, section, settings):
+    if spec["kind"] == "action":
+        return paint("enter runs it", DIM)
+    value = settings[section][spec["key"]]
+    if spec["kind"] == "flag":
+        return "on" if value else "off"
+    return value
+
+
+def settings_body(tab, row, settings, message=""):
+    tabs = []
+    for i, name in enumerate(store.TABS):
+        if i == tab:
+            tabs.append(paint(f"[{i + 1} {name}]", "7"))
+        else:
+            tabs.append(f" {i + 1} {name} ")
+    section = store.TABS[tab]
+    specs = store.SPECS[section]
+    body = ["  ".join(tabs), ""]
+    for i, spec in enumerate(specs):
+        selected = i == row
+        pointer = ">" if selected else " "
+        label = f"{spec['label']:<24}"
+        label = paint(label, "7") if selected else paint(label, DIM)
+        body.append(f"{pointer} {label} {_value_text(spec, section, settings)}")
+    body += ["", specs[row]["help"]]
+    if message:
+        body += ["", message]
+    return body
+
+
+def _save_or_report(save, ok_message):
+    try:
+        save()
+    except OSError as err:
+        return f"Could not save: {err}"
+    return ok_message
+
+
+def change_row(spec, section, key, settings, folder, redraw):
+    """Act on a left, right or enter key for one settings row. Returns a status message."""
+    if spec["kind"] == "action":
+        if key != "enter":
+            return ""
+        if spec["key"] == "reset_best_times":
+            if not ask("Reset all best times (y/n)", redraw):
+                return ""
+            return _save_or_report(lambda: store.save_best_times({}, folder), "Best times cleared.")
+        if not ask("Restore all settings to their defaults (y/n)", redraw):
+            return ""
+        settings.clear()
+        settings.update(store.defaults())
+        apply_settings(settings)
+        return _save_or_report(lambda: store.save_settings(settings, folder),
+                               "Settings restored to their defaults.")
+    current = settings[section][spec["key"]]
+    if spec["kind"] == "flag":
+        new = not current
+    else:
+        choices = spec["choices"]
+        step = -1 if key == "left" else 1
+        new = choices[(choices.index(current) + step) % len(choices)]
+    settings[section][spec["key"]] = new
+    apply_settings(settings)
+    return _save_or_report(lambda: store.save_settings(settings, folder), "")
+
+
+def settings_screen(settings, folder):
+    """Browse the settings in tabs. Every change is saved at once."""
+    tab, row, message = 0, 0, ""
+
+    def redraw(text=""):
+        screen("Settings", settings_body(tab, row, settings, text), SETTINGS_FOOTER)
+
+    while True:
+        redraw(message)
+        message = ""
+        key = getkey()
+        if key == "esc":
+            return
+        specs = store.SPECS[store.TABS[tab]]
+        if key == "up":
+            row = (row - 1) % len(specs)
+        elif key == "down":
+            row = (row + 1) % len(specs)
+        elif key in ("tab", "]"):
+            tab, row = (tab + 1) % len(store.TABS), 0
+        elif key == "[":
+            tab, row = (tab - 1) % len(store.TABS), 0
+        elif key in ("1", "2", "3") and int(key) <= len(store.TABS):
+            tab, row = int(key) - 1, 0
+        elif key in ("left", "right", "enter"):
+            message = change_row(specs[row], store.TABS[tab], key, settings, folder, redraw)
+
+
+def win_message(key, seconds, settings, folder):
+    took = format_time(seconds)
+    try:
+        result = store.record_win(settings, folder, key, seconds)
+    except OSError as err:
+        return f"You win in {took}. The time could not be saved: {err}"
+    if result is None:
+        return f"You cleared the board in {took}. You win!"
+    new_best, best = result
+    name = DIFFICULTIES[key][0]
+    if new_best:
+        return f"You win in {took}. New best time for {name}!"
+    return f"You win in {took}. Best for {name} is {format_time(best)}."
+
+
+def play(rows, cols, mines, settings):
+    """Play one game. Returns (outcome, seconds, game). outcome is 'won', 'lost' or 'quit'.
+    seconds runs from the first open to the win, and is None unless the game was won."""
+    options = settings["game"]
+    help_line = HELP_LINE if options["hints"] else None
+    game = Minesweeper(rows, cols, mines, safe_first_click=options["first_click_safety"])
     cur = [0, 0]  # cursor row and column
     message = ""
+    started = None
     while True:
-        draw(game, tuple(cur), mines, message)
+        draw(game, tuple(cur), mines, message, help_line=help_line)
         message = ""
         key = getkey()
         if key in MOVES:
@@ -320,31 +643,73 @@ def play(rows, cols, mines):
             cell = tuple(cur)
             if cell in game.flags:
                 message = "That cell is flagged. Press F to remove the flag."
-            elif not game.open(*cell):
-                draw(game, None, mines, "BOOM! You hit a mine. Game over.", reveal=True)
-                return "done"
-            elif game.won():
-                draw(game, None, mines, "You cleared the board. You win!", reveal=True)
-                return "done"
+            else:
+                if started is None:
+                    started = time.monotonic()
+                if not game.open(*cell):
+                    return "lost", None, game
+                if game.won():
+                    return "won", time.monotonic() - started, game
         elif key == "q":
-            if confirm(game, tuple(cur), mines, "Quit this game? (y/n)"):
-                return "quit"
+            if confirm(game, tuple(cur), mines, "Quit this game? (y/n)", help_line):
+                return "quit", None, game
         elif key == "r":
-            if confirm(game, tuple(cur), mines, "Restart with a new board? (y/n)"):
-                game = Minesweeper(rows, cols, mines)
+            if not options["confirm_restart"] or confirm(
+                    game, tuple(cur), mines, "Restart with a new board? (y/n)", help_line):
+                game = Minesweeper(rows, cols, mines, safe_first_click=options["first_click_safety"])
                 cur = [0, 0]
+                started = None
                 message = "New board started."
 
 
-def main():
-    print("=== MINESWEEPER ===\n")
+def run_game(rows, cols, mines, key, settings, folder):
+    """Play one game and show the result. key is the difficulty letter, or None for a custom game."""
+    apply_settings(settings)
+    outcome, seconds, game = play(rows, cols, mines, settings)
+    if outcome == "quit":
+        return
+    if outcome == "lost":
+        message = "BOOM! You hit a mine. Game over."
+    else:
+        message = win_message(key, seconds, settings, folder)
     while True:
-        rows, cols, mines = ask_difficulty()
-        if play(rows, cols, mines) == "quit":
-            break
-        again = input("\nPlay again? [y/N] ").strip().lower()
-        if again != "y":
-            break
+        draw(game, None, mines, message, reveal=True, help_line="Enter back to the menu")
+        if getkey() in ("enter", "space", "esc"):
+            return
+
+
+def play_menu(settings, folder):
+    while True:
+        choice = choose("Play", difficulty_items(), MENU_FOOTER)
+        if choice is None:
+            return
+        if choice == "c":
+            size = custom_size()
+            if size is not None:
+                run_game(*size, None, settings, folder)
+        else:
+            _name, rows, cols, mines = DIFFICULTIES[choice]
+            run_game(rows, cols, mines, choice, settings, folder)
+
+
+def main_menu(settings, folder):
+    while True:
+        choice = choose("MINESWEEPER", MAIN_ITEMS, MAIN_FOOTER)
+        if choice == "quit":
+            return
+        if choice == "play":
+            play_menu(settings, folder)
+        elif choice == "best":
+            best_screen(settings, folder)
+        elif choice == "settings":
+            settings_screen(settings, folder)
+
+
+def main():
+    folder = store.data_dir()
+    settings = store.load_settings(folder)
+    apply_settings(settings)
+    main_menu(settings, folder)
     print("Thanks for playing.")
 
 
