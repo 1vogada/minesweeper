@@ -26,7 +26,9 @@ class ScreenCase(unittest.TestCase):
 
     def setUp(self):
         patch = mock.patch.multiple(m, IS_TTY=False, USE_COLOR=False, NUMBER_STYLE=True,
-                                    CURSOR_CODE="7", FRAME_STYLE="rounded")
+                                    CURSOR_CODE="7", FRAME_STYLE="rounded",
+                                    ACTIVE_THEME=m.THEMES["Classic"], SQUARE_CELLS=True,
+                                    ZOOM_LARGE=False, BOARD_CHARS=("■", "▪"))
         patch.start()
         self.addCleanup(patch.stop)
         self.folder = tempfile.mkdtemp(prefix="minesweeper-screens-")

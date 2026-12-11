@@ -55,13 +55,13 @@ class ColourTests(unittest.TestCase):
                 self.assertEqual(minesweeper.number_code(n), "")
 
     def test_each_number_1_to_8_has_a_colour(self):
-        codes = []
-        for n in range(1, 9):
-            self.assertIn(n, minesweeper.NUMBER_COLORS)
-            code = minesweeper.NUMBER_COLORS[n]
-            self.assertTrue(code, f"number {n} has no colour code")
-            self.assertEqual(minesweeper.number_code(n), code)
-            codes.append(code)
+        with mock.patch.object(minesweeper, "NUMBER_STYLE", True), \
+                mock.patch.object(minesweeper, "ACTIVE_THEME", minesweeper.THEMES["Classic"]):
+            codes = []
+            for n in range(1, 9):
+                code = minesweeper.number_code(n)
+                self.assertTrue(code, f"number {n} has no colour code")
+                codes.append(code)
         self.assertEqual(len(set(codes)), 8, "each number should get its own colour")
 
 
