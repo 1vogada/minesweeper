@@ -34,10 +34,16 @@ if IS_TTY and os.name == "nt":
     os.system("")
 
 
-def clear_screen():
-    """Clear the console so each turn's board replaces the last one."""
+def show(text):
+    """Draw a whole screen in place. The cursor goes home, each line is written over
+    the old one (clearing its leftover characters), and anything below is cleared.
+    Nothing is blanked first, so the screen does not flash on each update."""
     if IS_TTY:
-        print("\033[2J\033[H", end="", flush=True)
+        out = "\033[H" + "".join(line + "\033[K\n" for line in text.split("\n")) + "\033[J"
+        sys.stdout.write(out)
+        sys.stdout.flush()
+    else:
+        print(text)
 
 
 # Highlighted numbers on the board: bold black text on a bright background (a
@@ -346,24 +352,23 @@ def screen(title, body, footer):
     if IS_TTY:
         spare = shutil.get_terminal_size((80, 24)).lines - 2 - len(lines)
         lines[-2:-2] = [""] * max(0, spare)
-    clear_screen()
-    print("\n".join(lines))
+    show("\n".join(lines))
 
 
 def draw(game, cursor, mines, message="", reveal=False, help_line=HELP_LINE):
-    clear_screen()
     board = game.render(reveal=reveal, cursor=cursor).split("\n")
     if max(visible_len(line) for line in board) + 4 <= shutil.get_terminal_size((80, 24)).columns:
         board = box(board)
-    print("\n".join(board))
-    print(f"Mines left: {mines - len(game.flags)}")
+    lines = list(board)
+    lines.append(f"Mines left: {mines - len(game.flags)}")
     if cursor is not None:
-        print(f"Cursor: row {cursor[0]}, column {col_label(cursor[1])}")
+        lines.append(f"Cursor: row {cursor[0]}, column {col_label(cursor[1])}")
     if message:
-        print(message)
-    print()
+        lines.append(message)
+    lines.append("")
     if help_line:
-        print(paint(help_line, DIM))
+        lines.append(paint(help_line, DIM))
+    show("\n".join(lines))
 
 
 def ask(question, redraw):
